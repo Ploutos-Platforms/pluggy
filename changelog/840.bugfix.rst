@@ -1,0 +1,8 @@
+Fixed :meth:`PluginManager.subset_hook_caller` dropping plugins from
+``remove_plugins`` which were not registered yet when the proxy was created:
+such plugins are now kept in the removal set, so the live proxy still
+excludes them once they register. The registration check behind this is
+O(1) via a new plugin-to-name index on :class:`PluginManager`
+(``is_registered`` previously scanned all registered plugins), so the
+hot-path shortcut that returns the plain caller when there is nothing to
+exclude is preserved.

@@ -811,6 +811,154 @@ def test_subset_hook_caller_with_specname(pm: PluginManager) -> None:
     assert hc() == [2]
 
 
+def test_subset_hook_caller_late_registration(pm: PluginManager) -> None:
+    """A plugin removed before it is registered stays removed once it
+    registers: the subset hook caller is a live proxy (#840)."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self):
+            pass
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin1:
+        @hookimpl
+        def he_method1(self):
+            return 1
+
+    class Plugin2:
+        @hookimpl
+        def he_method1(self):
+            return 2
+
+    plugin1, plugin2 = Plugin1(), Plugin2()
+    pm.register(plugin1)
+
+    # Proxy created before plugin2 registers: plugin2 must still be excluded.
+    hc = pm.subset_hook_caller("he_method1", [plugin2])
+    pm.register(plugin2)
+    assert hc() == [1]
+    # The full hook is unaffected.
+    assert pm.hook.he_method1() == [2, 1]
+
+
+def test_subset_hook_caller_late_registration_two_plugins(
+    pm: PluginManager,
+) -> None:
+    """Two plugins to remove, only one registered when the proxy is created."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self):
+            pass
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin1:
+        @hookimpl
+        def he_method1(self):
+            return 1
+
+    class Plugin2:
+        @hookimpl
+        def he_method1(self):
+            return 2
+
+    plugin1, plugin2 = Plugin1(), Plugin2()
+    pm.register(plugin1)
+
+    hc = pm.subset_hook_caller("he_method1", [plugin1, plugin2])
+    pm.register(plugin2)
+    assert hc() == []
+    assert pm.hook.he_method1() == [2, 1]
+
+
+def test_subset_hook_caller_reregistration(pm: PluginManager) -> None:
+    """A removed plugin which is unregistered and re-registered stays
+    removed through the same proxy (#840)."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self):
+            pass
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin1:
+        @hookimpl
+        def he_method1(self):
+            return 1
+
+    plugin1 = Plugin1()
+    pm.register(plugin1)
+
+    hc = pm.subset_hook_caller("he_method1", [plugin1])
+    assert hc() == []
+    pm.unregister(plugin1)
+    assert hc() == []
+    pm.register(plugin1)
+    assert hc() == []
+    assert pm.hook.he_method1() == [1]
+
+
+def test_subset_hook_caller_late_registration_specname(
+    pm: PluginManager,
+) -> None:
+    """Late registration is also excluded when the plugin implements the
+    hook under a specname (#840)."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self):
+            pass
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin1:
+        @hookimpl(specname="he_method1")
+        def alias(self):
+            return 1
+
+    plugin1 = Plugin1()
+
+    hc = pm.subset_hook_caller("he_method1", [plugin1])
+    pm.register(plugin1)
+    assert hc() == []
+    assert pm.hook.he_method1() == [1]
+
+
+def test_is_registered(pm: PluginManager) -> None:
+    """is_registered tracks register/unregister/re-register."""
+    plugin = object()
+    assert not pm.is_registered(plugin)
+    pm.register(plugin, name="p")
+    assert pm.is_registered(plugin)
+    pm.unregister(plugin)
+    assert not pm.is_registered(plugin)
+    pm.register(plugin, name="p")
+    assert pm.is_registered(plugin)
+
+
+def test_is_registered_unhashable_plugin(pm: PluginManager) -> None:
+    """An unhashable plugin still registers, and is_registered answers
+    correctly for it via the linear-scan fallback."""
+
+    class UnhashablePlugin:
+        def __eq__(self, other: object) -> bool:
+            return self is other
+
+        __hash__ = None  # type: ignore[assignment]
+
+    plugin = UnhashablePlugin()
+    assert not pm.is_registered(plugin)
+    pm.register(plugin, name="p")
+    assert pm.is_registered(plugin)
+    assert pm.get_name(plugin) == "p"
+    pm.unregister(plugin)
+    assert not pm.is_registered(plugin)
+
+
 def test_get_hookimpls(pm: PluginManager) -> None:
     class Hooks:
         @hookspec

@@ -227,3 +227,49 @@ def test_varnames(benchmark, func: object) -> None:
 @pytest.mark.parametrize("func", _varnames_funcs)
 def test_varnames_legacy(benchmark, func: object) -> None:
     benchmark(_varnames_legacy, func)
+
+
+def _subset_hook_caller_manager(
+    registered: int, remove_registered: int, remove_unregistered: int
+) -> tuple[PluginManager, list[object]]:
+    """Build a manager at the scale of the #840 report: ``registered``
+    plugins registered (none of them implementing the hook), plus
+    ``remove_unregistered`` plain objects to remove which are not
+    registered."""
+    pm = PluginManager("example")
+
+    class HookSpec:
+        @hookspec
+        def fun(self) -> None:
+            pass
+
+    pm.add_hookspecs(HookSpec)
+    for i in range(registered):
+        pm.register(object(), name=f"plug_{i}")
+    remove = [object() for _ in range(remove_registered)]
+    for plugin in remove:
+        pm.register(plugin, name=f"remove_{id(plugin)}")
+    remove += [object() for _ in range(remove_unregistered)]
+    return pm, remove
+
+
+@pytest.mark.parametrize("remove_unregistered", [0, 1, 20])
+def test_subset_hook_caller_speed(benchmark, remove_unregistered: int) -> None:
+    """Benchmark creating a subset hook caller at the #840 scale: 155
+    registered plugins, 20 plugins to remove.
+
+    With ``remove_unregistered=0`` every plugin to remove is registered but
+    does not implement the hook, so the plain caller is returned (the
+    hot-path shortcut). With ``remove_unregistered=1`` -- pytest's typical
+    scale, 19 registered plus 1 unregistered to remove -- a proxy is
+    returned. With ``remove_unregistered=20`` the plugins to
+    remove are not registered yet, so a proxy is returned. Creation -- not
+    the proxy call -- is benchmarked: that is the cost paid once per node
+    and hook name.
+    """
+    pm, remove = _subset_hook_caller_manager(
+        registered=155,
+        remove_registered=20 - remove_unregistered,
+        remove_unregistered=remove_unregistered,
+    )
+    benchmark(pm.subset_hook_caller, "fun", remove)
